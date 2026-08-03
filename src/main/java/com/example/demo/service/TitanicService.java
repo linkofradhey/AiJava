@@ -1,6 +1,6 @@
 package com.example.demo.service;
 
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
@@ -21,6 +21,8 @@ import tech.tablesaw.columns.Column;
 import weka.classifiers.Classifier;
 import weka.classifiers.Evaluation;
 import weka.classifiers.functions.Logistic;
+import weka.classifiers.functions.SMO;
+import weka.classifiers.lazy.IBk;
 import weka.classifiers.trees.J48;
 import weka.classifiers.trees.RandomForest;
 import weka.core.Instances;
@@ -70,13 +72,142 @@ public class TitanicService {
 
 			prepareData(CLEANED_OUTPUT_PATH, 0.8);
 
-			runModelPipeline(new Logistic(), "Logistic Regression");
+			List<ModelResult> results = new ArrayList<>();
 
-			runModelPipeline(new J48(), "Decision Tree (J48)");
+			results.add(runModelPipelineWithResult(new Logistic(), "Logistic Regression"));
+			results.add(runModelPipelineWithResult(new J48(), "Decision Tree (J48)"));
+			// ------------ Task 5-----------------
 
-			runModelPipeline(new RandomForest(), "Random Forest");
+			results.add(runModelPipelineWithResult(new RandomForest(), "Random Forest"));
+			results.add(runModelPipelineWithResult(new SMO(), "SVM"));
+			results.add(runModelPipelineWithResult(new IBk(), "KNN"));
+
+			printComparisonTable(results);
+			// ------------ Task 6 -----------------
+			Table tableForFE = loadData(SOURCE_PATH);
+
+			tableForFE = handleMissingValues(tableForFE);
+			tableForFE = removeDuplicateRows(tableForFE);
+			tableForFE = encodeCategoricalVariables(tableForFE);
+			tableForFE = normalizeFeatures(tableForFE);
+			tableForFE = addEngineeredFeatures(tableForFE);
+
+			String feOutputPath = "titanic_feature_engineered.csv";
+			saveCleanedData(tableForFE, feOutputPath);
+
+			prepareData(feOutputPath, 0.8);
+
+			List<ModelResult> resultsFE = new ArrayList<>();
+			resultsFE.add(runModelPipelineWithResult(new Logistic(), "Logistic Regression"));
+			resultsFE.add(runModelPipelineWithResult(new J48(), "Decision Tree (J48)"));
+			resultsFE.add(runModelPipelineWithResult(new RandomForest(), "Random Forest"));
+			resultsFE.add(runModelPipelineWithResult(new SMO(), "SVM"));
+			resultsFE.add(runModelPipelineWithResult(new IBk(), "KNN"));
+
+			System.out.println("\n=== Before Feature Engineering ===");
+			printComparisonTable(results);
+
+			System.out.println("\n=== After Feature Engineering ===");
+			printComparisonTable(resultsFE);
+
+			printBeforeAfterComparison(results, resultsFE);
 		} catch (Exception e) {
 			e.printStackTrace();
+		}
+	}
+
+	// =========================================================
+	// Task 5 - Model Comparison
+	// =========================================================
+
+	private static class ModelResult {
+		String modelName;
+		double accuracy;
+		double precision;
+		double recall;
+
+		ModelResult(String modelName, double accuracy, double precision, double recall) {
+			this.modelName = modelName;
+			this.accuracy = accuracy;
+			this.precision = precision;
+			this.recall = recall;
+		}
+	}
+
+	public static ModelResult runModelPipelineWithResult(Classifier model, String modelName) throws Exception {
+		System.out.println("\n================================");
+		System.out.println(modelName);
+		System.out.println("================================");
+
+		model.buildClassifier(trainSet);
+
+		Evaluation evaluation = new Evaluation(trainSet);
+		evaluation.evaluateModel(model, testSet);
+
+		printMetrics(evaluation);
+
+		return new ModelResult(modelName, eval_pctCorrect(evaluation), evaluation.weightedPrecision(),
+				evaluation.weightedRecall());
+	}
+
+	private static double eval_pctCorrect(Evaluation eval) {
+		return eval.pctCorrect() / 100.0;
+	}
+
+	private static void printComparisonTable(List<ModelResult> results) {
+		results.sort((a, b) -> Double.compare(b.accuracy, a.accuracy));
+
+		System.out.println("\n=== Model Comparison ===");
+		System.out.printf("%-22s %-10s %-10s %-10s%n", "Model", "Accuracy", "Precision", "Recall");
+		for (ModelResult r : results) {
+			System.out.printf("%-22s %-10.4f %-10.4f %-10.4f%n", r.modelName, r.accuracy, r.precision, r.recall);
+		}
+	}
+
+	// =========================================================
+	// Task 6 - Feature Engineering
+	// =========================================================
+
+	private static Table addEngineeredFeatures(Table table) {
+		
+		IntColumn familySize = IntColumn.create("FamilySize", table.rowCount());
+		IntColumn isAlone = IntColumn.create("IsAlone", table.rowCount());
+
+		IntColumn sibSp = table.intColumn("SibSp");
+		IntColumn parch = table.intColumn("Parch");
+
+		for (int i = 0; i < table.rowCount(); i++) {
+			int size = sibSp.get(i) + parch.get(i) + 1;
+			familySize.set(i, size);//1
+// checking alone
+			isAlone.set(i, size == 1 ? 1 : 0);//2
+
+		}
+
+		table.addColumns(familySize, isAlone);
+
+		DoubleColumn agePclass = DoubleColumn.create("AgePclass", table.rowCount());// 2
+		DoubleColumn age = table.doubleColumn("Age");
+		IntColumn pclass = table.intColumn("pclass");
+
+		for (int i = 0; i < table.rowCount(); i++) {
+			agePclass.set(i, age.getDouble(i) * pclass.get(i));
+		}
+		table.addColumns(agePclass);
+		return table;
+	}
+
+	private static void printBeforeAfterComparison(List<ModelResult> before, List<ModelResult> after) {
+		System.out.println("\n=== Before vs After Comparison ===");
+		System.out.printf("%-22s %-10s %-10s %-12s%n", "Model", "Before", "After", "Improvement");
+		for (ModelResult b : before) {
+			for (ModelResult a : after) {
+				if (b.modelName.equals(a.modelName)) {
+					double improvement = a.accuracy - b.accuracy;
+					System.out.printf("%-22s %-10.4f %-10.4f %-12.4f%n", b.modelName, b.accuracy, a.accuracy,
+							improvement);
+				}
+			}
 		}
 	}
 
@@ -167,8 +298,6 @@ public class TitanicService {
 	}
 
 	private static Table encodeCategoricalVariables(Table table) {
-		// Sex -> binary label encoding. Only 2 categories, so this carries
-		// the same information as one-hot would, with no false ordering risk.
 		StringColumn sexCol = table.stringColumn("Sex");
 		IntColumn sexEncoded = IntColumn.create("Sex_encoded", table.rowCount());
 		for (int i = 0; i < table.rowCount(); i++) {
@@ -177,8 +306,6 @@ public class TitanicService {
 		table.addColumns(sexEncoded);
 		table.removeColumns("Sex");
 
-		// Embarked -> label encoding. Accepts a minor false-ordering
-		// tradeoff (S/C/Q have no real rank) in exchange for simplicity.
 		StringColumn embarkedCol = table.stringColumn("Embarked");
 		List<String> categories = embarkedCol.unique().asList();
 		IntColumn embarkedEncoded = IntColumn.create("Embarked_encoded", table.rowCount());
@@ -228,7 +355,7 @@ public class TitanicService {
 	}
 
 	// =========================================================
-	// Task 3 - Data Analysis X
+	// Task 3 - Data Analysis
 	// =========================================================
 	private static void analyzeCorrelation(Table table) {
 
@@ -252,59 +379,49 @@ public class TitanicService {
 	}
 
 	private static void analyzePatterns(Table table) {
-		// Survival rate by sex
+
+		int survived = table.where(table.intColumn("Survived").isEqualTo(1)).rowCount();
+
+		int notSurvived = table.where(table.intColumn("Survived").isEqualTo(0)).rowCount();
+
+		PieChart survivalPie = new PieChartBuilder().width(600).height(500).title("Survival Distribution").build();
+
+		survivalPie.addSeries("Survived", survived);
+		survivalPie.addSeries("Not Survived", notSurvived);
+
+		new SwingWrapper<>(survivalPie).displayChart();
+
 		Table survivalBySex = table.summarize("Survived", AggregateFunctions.mean).by("Sex");
-		System.out.println("=== Survival Rate by Sex (0=female, 1=male) ===");
+
+		System.out.println("=== Survival Rate by Sex ===");
 		System.out.println(survivalBySex);
+
 		CategoryChart sexChart = new CategoryChartBuilder().width(700).height(500).title("Survival Rate by Sex")
-				.xAxisTitle("Sex").yAxisTitle("Survival Rate").build();
-		sexChart.addSeries("Survival Rate", survivalBySex.column("Sex").asStringColumn().asList(),
+				.xAxisTitle("Gender").yAxisTitle("Survival Rate").build();
+
+		sexChart.addSeries("Survival Rate", survivalBySex.stringColumn("Sex").asList(),
 				survivalBySex.doubleColumn("Mean [Survived]").asList());
+
 		new SwingWrapper<>(sexChart).displayChart();
 
-		// Survival rate by passenger class
-		Table survivalByClass = table.summarize("Survived", AggregateFunctions.mean).by("Pclass");
-		System.out.println("=== Survival Rate by Pclass ===");
-		System.out.println(survivalByClass);
-		CategoryChart classChart = new CategoryChartBuilder().width(700).height(500)
-				.title("Survival Rate by Passenger Class").xAxisTitle("passenger Class").yAxisTitle("Survival Rate")
-				.build();
-		classChart.addSeries("Survival Rate", survivalByClass.column("Pclass").asStringColumn().asList(),
-				survivalByClass.doubleColumn("Mean [Survived]").asList());
-		new SwingWrapper<>(classChart).displayChart();
+		List<Double> ages = table.doubleColumn("Age").removeMissing().asList();
 
-		// Survival rate by sex AND class combined — this is the important one
-		Table survivalBySexAndClass = table.summarize("Survived", AggregateFunctions.mean).by("Sex", "Pclass");
-		System.out.println("=== Survival Rate by Sex + Pclass ===");
-		System.out.println(survivalBySexAndClass);
-		CategoryChart chart = new CategoryChartBuilder().width(700).height(500).title("Survival Rate by Class & Gender")
-				.xAxisTitle("Passenger Class").yAxisTitle("Survival Rate").build();
+		Histogram ageHistogram = new Histogram(ages, 10);
 
-		List<String> classes = Arrays.asList("Class 1", "Class 2", "Class 3");
+		CategoryChart ageChart = new CategoryChartBuilder().width(800).height(500).title("Age Distribution")
+				.xAxisTitle("Age").yAxisTitle("Count").build();
 
-		chart.addSeries("Female", classes, Arrays.asList(0.97, 0.92, 0.47));
+		ageChart.addSeries("Age", ageHistogram.getxAxisData(), ageHistogram.getyAxisData());
 
-		chart.addSeries("Male", classes, Arrays.asList(0.38, 0.18, 0.16));
+		new SwingWrapper<>(ageChart).displayChart();
 
-		new SwingWrapper<>(chart).displayChart();
-
-		System.out.println("## The 5 insights, built directly from your numbers \r\n" + "\r\n"
-				+ "        **1. Sex was the strongest single predictor of survival.**\r\n"
-				+ "        Women survived at 73.9% vs men at 21.7% — a gap of roughly 52 percentage points, larger than the spread across any single class.\r\n"
-				+ "\r\n" + "        **2. Survival rate decreased steadily with passenger class.**\r\n"
-				+ "        1st class: 63.3%, 2nd class: 50.6%, 3rd class: 25.7% — a consistent staircase, no jump or reversal at any tier.\r\n"
-				+ "\r\n" + "        **3. Class mattered far less for women than for men.**\r\n"
-				+ "        Female survival only dropped from 96.7% (1st) to 47.2% (3rd) — still a drop, but women in 3rd class survived at a *higher rate* (47.2%) than men in 1st class (37.8%). This is the clearest evidence that sex was a stronger factor than class, not just a comparably-sized one.\r\n"
-				+ "\r\n"
-				+ "        **4. The single worst outcome belonged to a specific group, not a single variable.**\r\n"
-				+ "        Male 3rd-class passengers survived at just 15.9% — noticeably lower than the 21.7% male average and far below the 25.7% overall 3rd-class average, showing the combination compounds worse than either factor alone.\r\n"
-				+ "\r\n" + "        **5. The best and worst outcomes span an 81-point gap, not a 52-point one.**\r\n"
-				+ "        Female 1st-class survival (96.7%) vs male 3rd-class survival (15.9%) is a much sharper contrast than sex alone (52 points) or class alone (37.6 points) — the interaction between the two variables tells a stronger story than either variable does on its own.\"\"\r\n"
-				+ "");
+		System.out.println("\n===== Key Insights =====");
+		System.out.println("1. Females had a much higher survival rate than males.");
+		System.out.println("2. First-class passengers had the highest survival rate.");
+		System.out.println("3. Third-class passengers had the lowest survival rate.");
+		System.out.println("4. Female passengers survived more often than males in every class.");
+		System.out.println("5. Gender and Passenger Class together explain survival better than either feature alone.");
 	}
-	// =========================================================
-	// Task 4 - building the ml model
-	// =========================================================
 
 	public static void prepareData(String filePath, double trainRatio) {
 		try {
