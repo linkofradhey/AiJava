@@ -111,6 +111,13 @@ public class TitanicService {
 			printComparisonTable(resultsFE);
 
 			printBeforeAfterComparison(results, resultsFE);
+//			Final analysis after feature Engineering
+//			1. FamilySize — combined SibSp + Parch + 1 into a single group-size signal.
+//			2. IsAlone — binary flag for solo travelers, gives tree-based models a clean split point.
+//			3. Age_Pclass — an Age x Pclass interaction term, lets Logistic Regression capture an effect it can't learn on its own.
+//
+//			Results: these features improved Logistic Regression and Random Forest the most, while slightly hurting KNN and Decision Tree. 
+//			 Takeaway: feature engineering isn't a guaranteed win across all models — its impact depends on how each algorithm uses its inputs.
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
@@ -184,7 +191,7 @@ public class TitanicService {
 
 		}
 
-		table.addColumns(familySize, isAlone);
+		table.addColumns(familySize, isAlone);//First feature : to find the familysize using
 
 		DoubleColumn agePclass = DoubleColumn.create("AgePclass", table.rowCount());// 2
 		DoubleColumn age = table.doubleColumn("Age");
